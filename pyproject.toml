@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "antigravity-chat-exporter"
+version = "2.0.0"
+description = "Export local Google Antigravity chat transcripts to Markdown on Linux, macOS, and Windows."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+antigravity-chat-exporter = "antigravity_chat_exporter.cli:main"
+agy-export = "antigravity_chat_exporter.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/antigravity_chat_exporter"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
