@@ -64,3 +64,4 @@ class ExportOptions:
 
     detailed: bool = False
     only_final_response: bool = True
+    human_read: bool = False

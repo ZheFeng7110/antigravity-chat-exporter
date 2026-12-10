@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from antigravity_chat_exporter.cli import main
+from antigravity_chat_exporter.cli import default_output_path, main
 from antigravity_chat_exporter.discovery import (
     clean_user_text,
     discover_sessions,
@@ -251,3 +251,127 @@ def test_parse_empty_transcript_raises(tmp_path: Path) -> None:
     assert parse_transcript(empty_file) == []
     with pytest.raises(ValueError, match="未识别到可导出"):
         export_session(session)
+
+
+def test_export_human_read_modes(tmp_path: Path) -> None:
+    data_root = _create_mock_data_root(tmp_path)
+    session = discover_sessions(data_roots=[data_root])[0]
+
+    # Concise + human-read (default: only final response)
+    md_hr, count = export_session(
+        session,
+        ExportOptions(detailed=False, only_final_response=True, human_read=True),
+    )
+    assert count == 1
+    assert "# Linux Migration Discussion" in md_hr
+    assert "> 工作区：/home/tester/my project" in md_hr
+    assert "## 第 1 轮对话" not in md_hr
+    assert "### 用户" not in md_hr
+    assert "### Antigravity" not in md_hr
+    assert "❯ 请帮我检查 Linux 兼容性" in md_hr
+    assert "● 已完成检查，包含代码块：\n```python\nprint('ok')\n```" in md_hr
+    assert "````" not in md_hr
+    assert "中间进度回复。" not in md_hr
+
+    # Concise + human-read + all responses
+    md_hr_all, _ = export_session(
+        session,
+        ExportOptions(detailed=False, only_final_response=False, human_read=True),
+    )
+    assert "● 中间进度回复。" in md_hr_all
+    assert "● 已完成检查，包含代码块：" in md_hr_all
+
+    # Detailed + human-read
+    md_hr_detailed, _ = export_session(
+        session,
+        ExportOptions(detailed=True, human_read=True),
+    )
+    assert "❯ 请帮我检查 Linux 兼容性" in md_hr_detailed
+    assert "<summary>Thinking</summary>" in md_hr_detailed
+    assert "Let me inspect the workspace files first." in md_hr_detailed
+    assert "<summary>Tool Calls: `run_command`</summary>" in md_hr_detailed
+    assert "<summary>Tool Output</summary>" in md_hr_detailed
+    assert "● 中间进度回复。" in md_hr_detailed
+    assert "● 已完成检查，包含代码块：\n```python\nprint('ok')\n```" in md_hr_detailed
+
+
+def test_export_human_read_block_markdown_start(tmp_path: Path) -> None:
+    transcript = tmp_path / "transcript.jsonl"
+    entries = [
+        {
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "content": "给我一个表格和标题",
+        },
+        {
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "content": "### 总结\n\n| A | B |\n|---|---|\n| 1 | 2 |",
+        },
+        {
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "content": "强调一下重点",
+        },
+        {
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "content": "**重点**：保留行内样式",
+        },
+    ]
+    transcript.write_text(
+        "\n".join(json.dumps(e, ensure_ascii=False) for e in entries) + "\n",
+        encoding="utf-8",
+    )
+    session = ConversationSession(
+        conversation_id="12345678",
+        transcript_path=transcript,
+        title="Markdown Test",
+        first_user_message="给我一个表格和标题",
+        workspace_name="test",
+        workspace_path="",
+        last_modified=datetime.now(),
+        source="antigravity-cli",
+    )
+
+    md, count = export_session(session, ExportOptions(human_read=True))
+    assert count == 2
+    assert "❯ 给我一个表格和标题\n\n●\n\n### 总结\n\n| A | B |" in md
+    assert "❯ 强调一下重点\n\n● **重点**：保留行内样式" in md
+
+
+def test_cli_human_read_and_default_output_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_root = _create_mock_data_root(tmp_path)
+
+    rc = main(
+        [
+            "--data-dir",
+            str(data_root),
+            "--session",
+            "1",
+            "--human-read",
+            "--output",
+            "-",
+            "--no-clipboard",
+        ]
+    )
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "❯ 请帮我检查 Linux 兼容性" in captured.out
+    assert "● 已完成检查，包含代码块：" in captured.out
+    assert "## 第 1 轮对话" not in captured.out
+
+    assert default_output_path(False).name == "Antigravity_Chat_Export.md"
+    assert (
+        default_output_path(True).name == "Antigravity_Chat_Export_Detailed.md"
+    )
+    assert (
+        default_output_path(False, human_read=True).name
+        == "Antigravity_Chat_Export_HumanRead.md"
+    )
+    assert (
+        default_output_path(True, human_read=True).name
+        == "Antigravity_Chat_Export_Detailed_HumanRead.md"
+    )

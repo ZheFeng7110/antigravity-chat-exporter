@@ -31,13 +31,14 @@ def _style(text: str, code: str, *, color: bool) -> str:
     return f"{code}{text}{_RESET}" if color else text
 
 
-def default_output_path(detailed: bool) -> Path:
+def default_output_path(detailed: bool, human_read: bool = False) -> Path:
     """Resolve default Markdown export path (~/Desktop if present, else cwd)."""
-    filename = (
-        "Antigravity_Chat_Export_Detailed.md"
-        if detailed
-        else "Antigravity_Chat_Export.md"
-    )
+    parts = ["Antigravity_Chat_Export"]
+    if detailed:
+        parts.append("Detailed")
+    if human_read:
+        parts.append("HumanRead")
+    filename = "_".join(parts) + ".md"
     desktop = Path.home() / "Desktop"
     if desktop.is_dir():
         return desktop / filename
@@ -78,6 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--all-responses",
         action="store_true",
         help="简洁模式下保留每轮所有模型回复（默认每轮仅保留最后一条回复）",
+    )
+    parser.add_argument(
+        "--human-read",
+        action="store_true",
+        help="人类可读格式：使用 '❯' / '●' 标记对话并直接输出原生 Markdown（便于 Obsidian 等软件渲染）",
     )
     parser.add_argument(
         "-o",
@@ -273,6 +279,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         options = ExportOptions(
             detailed=detailed,
             only_final_response=not args.all_responses,
+            human_read=args.human_read,
         )
         markdown, turn_count = export_session(selected, options=options)
 
@@ -283,7 +290,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_path = (
                 Path(args.output).expanduser()
                 if args.output
-                else default_output_path(detailed=detailed)
+                else default_output_path(
+                    detailed=detailed, human_read=args.human_read
+                )
             )
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text(markdown, encoding="utf-8")

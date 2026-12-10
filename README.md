@@ -53,6 +53,9 @@ uv run agy-export -s 1
 # 按会话 ID 前缀导出详尽模式，并指定输出文件
 uv run agy-export -s e890eede --detailed -o ./export.md
 
+# 人类可读格式导出（❯ / ● 标记，直接输出原生 Markdown，便于 Obsidian 渲染）
+uv run agy-export -s 1 --human-read -o ./chat.md
+
 # 直接输出到标准输出（方便管道处理）
 uv run agy-export -s 1 -o - --no-clipboard
 
@@ -69,6 +72,7 @@ uv run agy-export --data-dir ~/.gemini/antigravity-cli --list
 | `-d, --detailed` | 详尽模式：包含 Thinking、工具调用与工具输出 |
 | `-c, --concise` | 简洁模式：跳过交互模式询问，仅导出用户与模型对话 |
 | `--all-responses` | 简洁模式下保留每轮所有模型回复（默认仅保留最后一条） |
+| `--human-read` | 人类可读格式：使用 `❯` / `●` 标记对话并直接输出原生 Markdown（便于 Obsidian 等软件渲染） |
 | `-o, --output PATH` | 指定输出路径；传入 `-` 输出到 stdout |
 | `-n, --limit N` | 最多显示的最近会话数量（默认 `30`，`0` 表示全部） |
 | `--data-dir PATH` | 指定 Antigravity 数据目录（可重复传入） |

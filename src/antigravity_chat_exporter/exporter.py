@@ -25,6 +25,9 @@ _RE_EXCLUDED_MODEL_TYPE = re.compile(
 )
 _RE_TOOL_OUTPUT_TYPE = re.compile(r"GENERIC|TOOL|COMMAND", re.IGNORECASE)
 _RE_BACKTICK_RUNS = re.compile(r"`+")
+_RE_MD_BLOCK_START = re.compile(
+    r"^(?:#{1,6}\s|```|~~~|>\s?|[-*+]\s|\d+\.\s|\||(?:---+|\*\*\*+|___+)\s*$)"
+)
 
 THINKING_KEYS = ("thinking", "reasoning", "analysis", "thought")
 
@@ -156,6 +159,98 @@ def parse_transcript(transcript_path: Path) -> list[Turn]:
     return turns
 
 
+def _format_human_read_message(marker: str, text: str) -> str:
+    """Format a message with a leading marker while keeping Markdown renderable."""
+    clean_text = text.replace("\r\n", "\n").strip()
+    if not clean_text:
+        return ""
+    first_line = clean_text.split("\n", 1)[0]
+    if _RE_MD_BLOCK_START.match(first_line):
+        return f"{marker}\n\n{clean_text}"
+    return f"{marker} {clean_text}"
+
+
+def _render_human_read_markdown(
+    session: ConversationSession,
+    turns: list[Turn],
+    opts: ExportOptions,
+) -> str:
+    lines: list[str] = [f"# {session.title}", ""]
+
+    if session.workspace_path:
+        lines.append(f"> 工作区：{session.workspace_path}")
+        lines.append("")
+
+    for turn in turns:
+        user_block = _format_human_read_message("❯", turn.user_text)
+        if user_block:
+            lines.append(user_block)
+            lines.append("")
+
+        if opts.detailed:
+            for event in turn.events:
+                if event.kind == "thinking":
+                    body = wrap_in_code_block(event.content)
+                    if body:
+                        lines.extend(
+                            [
+                                "<details>",
+                                "<summary>Thinking</summary>",
+                                "",
+                                body,
+                                "",
+                                "</details>",
+                                "",
+                            ]
+                        )
+                elif event.kind == "tool_calls":
+                    names = ", ".join(f"`{c.name}`" for c in event.tool_calls)
+                    summary = f"Tool Calls: {names}" if names else "Tool Calls"
+                    lines.extend(
+                        [
+                            "<details>",
+                            f"<summary>{summary}</summary>",
+                            "",
+                            _format_tool_calls(event.tool_calls),
+                            "",
+                            "</details>",
+                            "",
+                        ]
+                    )
+                elif event.kind == "tool_output":
+                    body = wrap_in_code_block(event.content)
+                    if body:
+                        lines.extend(
+                            [
+                                "<details>",
+                                "<summary>Tool Output</summary>",
+                                "",
+                                body,
+                                "",
+                                "</details>",
+                                "",
+                            ]
+                        )
+                elif event.kind == "model_response":
+                    model_block = _format_human_read_message("●", event.content)
+                    if model_block:
+                        lines.append(model_block)
+                        lines.append("")
+        elif turn.model_responses:
+            responses = (
+                [turn.model_responses[-1]]
+                if opts.only_final_response
+                else turn.model_responses
+            )
+            for response in responses:
+                model_block = _format_human_read_message("●", response)
+                if model_block:
+                    lines.append(model_block)
+                    lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def render_markdown(
     session: ConversationSession,
     turns: list[Turn],
@@ -163,6 +258,9 @@ def render_markdown(
 ) -> str:
     """Render parsed conversation turns into Markdown."""
     opts = options or ExportOptions()
+    if opts.human_read:
+        return _render_human_read_markdown(session, turns, opts)
+
     lines: list[str] = [f"# {session.title}", ""]
 
     if session.workspace_path:
