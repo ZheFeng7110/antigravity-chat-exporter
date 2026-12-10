@@ -109,6 +109,20 @@ uv run pytest -v
 
 ---
 
+## 致谢
+
+本项目派生自 [Curelove/antigravity-chat-exporter](https://github.com/Curelove/antigravity-chat-exporter)，感谢原作者提供 Antigravity 本地会话日志（`conversation_summaries.db` 与 `transcript*.jsonl`）的解析思路与基础实现。
+
+相较于上游项目，本项目主要做了以下修改与扩展：
+
+- **跨平台 Python 重写与 `uv` 工程化**：将原项目的 Windows PowerShell 脚本（`Export-AntigravityChat.ps1`）及 `.cmd` 启动器重写为基于 `uv` 管理的纯 Python 标准库 CLI 工具（`agy-export` / `antigravity-chat-exporter`），使用内置 `sqlite3` 模块只读查询摘要库，原生支持 Linux、macOS 与 Windows。
+- **Linux 与无头服务器环境适配**：剪贴板同步适配 Wayland（`wl-copy`）、X11（`xclip` / `xsel`）、WSL（`clip.exe`）、macOS（`pbcopy`）与 Windows，无图形界面时自动跳过；无 `~/Desktop` 目录时自动回退至当前目录写入。
+- **完整的非交互式 CLI 参数**：新增 `--list`、`--session`、`-d/--detailed`、`-c/--concise`、`--all-responses`、`-o/--output`（支持 `-o -` 输出到 stdout）、`-n/--limit`、`--data-dir`、`--no-clipboard` 等选项，便于脚本化与管道处理。
+- **新增 `--human-read` 人类可读格式**：支持以 `❯` / `●` 标记对话并直接输出原生 Markdown（不将回复包裹在代码块中），便于 Obsidian 等软件直接渲染，同时支持在交互式模式中选择是否启用。
+- **补充自动化测试**：新增基于 `pytest` 的单元测试套件，覆盖会话发现、日志解析、多种导出模式及 CLI 交互流程。
+
+---
+
 ## 隐私提醒与免责声明
 
 导出的 Markdown（尤其是详尽模式）可能包含本地文件路径、终端命令或代码片段，公开分享前请注意脱敏。本项目采用 MIT 许可证开源，不隶属于 Google 或 Antigravity 团队。
