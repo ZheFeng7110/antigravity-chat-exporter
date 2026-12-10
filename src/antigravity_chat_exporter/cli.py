@@ -211,6 +211,14 @@ def prompt_export_mode() -> bool:
     return answer in ("y", "yes")
 
 
+def prompt_human_read_mode() -> bool:
+    """Prompt user for human-read Markdown format interactively."""
+    answer = input(
+        "是否输出为人类可读、Markdown 渲染友好的风格（使用 ❯ / ● 标记，适配 Obsidian 等软件）？[y/N] "
+    ).strip().lower()
+    return answer in ("y", "yes")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -249,6 +257,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             detailed = prompt_export_mode()
 
+        if args.human_read:
+            human_read = True
+        elif not interactive:
+            human_read = False
+        else:
+            human_read = prompt_human_read_mode()
+
         if interactive:
             print_session_list(shown_sessions, stream=status_stream)
             print("", file=status_stream)
@@ -279,7 +294,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         options = ExportOptions(
             detailed=detailed,
             only_final_response=not args.all_responses,
-            human_read=args.human_read,
+            human_read=human_read,
         )
         markdown, turn_count = export_session(selected, options=options)
 
@@ -291,7 +306,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 Path(args.output).expanduser()
                 if args.output
                 else default_output_path(
-                    detailed=detailed, human_read=args.human_read
+                    detailed=detailed, human_read=human_read
                 )
             )
             output_path.parent.mkdir(parents=True, exist_ok=True)

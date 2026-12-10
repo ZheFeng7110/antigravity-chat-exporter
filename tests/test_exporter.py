@@ -375,3 +375,64 @@ def test_cli_human_read_and_default_output_path(
         default_output_path(True, human_read=True).name
         == "Antigravity_Chat_Export_Detailed_HumanRead.md"
     )
+
+
+def test_cli_interactive_prompts_human_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_root = _create_mock_data_root(tmp_path)
+    out_file = tmp_path / "interactive_hr.md"
+
+    prompts: list[str] = []
+    answers = iter(["n", "y", "1"])
+
+    def fake_input(prompt: str = "") -> str:
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", fake_input)
+
+    rc = main(
+        [
+            "--data-dir",
+            str(data_root),
+            "--output",
+            str(out_file),
+            "--no-clipboard",
+        ]
+    )
+    assert rc == 0
+    assert len(prompts) == 3
+    assert "详尽模式" in prompts[0]
+    assert "人类可读" in prompts[1]
+    content = out_file.read_text(encoding="utf-8")
+    assert "❯ 请帮我检查 Linux 兼容性" in content
+    assert "● 已完成检查，包含代码块：" in content
+    assert "## 第 1 轮对话" not in content
+
+    # Passing --human-read skips the human-read prompt in interactive mode
+    out_file_2 = tmp_path / "interactive_hr_flag.md"
+    prompts_2: list[str] = []
+    answers_2 = iter(["n", "1"])
+
+    def fake_input_2(prompt: str = "") -> str:
+        prompts_2.append(prompt)
+        return next(answers_2)
+
+    monkeypatch.setattr("builtins.input", fake_input_2)
+
+    rc = main(
+        [
+            "--data-dir",
+            str(data_root),
+            "--human-read",
+            "--output",
+            str(out_file_2),
+            "--no-clipboard",
+        ]
+    )
+    assert rc == 0
+    assert len(prompts_2) == 2
+    assert "详尽模式" in prompts_2[0]
+    assert "会话编号" in prompts_2[1]
+    assert "❯ 请帮我检查 Linux 兼容性" in out_file_2.read_text(encoding="utf-8")
