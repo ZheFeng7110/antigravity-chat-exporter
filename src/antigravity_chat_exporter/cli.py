@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 from typing import Sequence
 
 from . import __version__
 from .clipboard import copy_to_clipboard
-from .discovery import discover_sessions, get_default_data_roots
+from .discovery import SessionLog, find_session_logs, get_default_data_roots
 from .exporter import export_session
 from .models import ConversationSession, ExportOptions
+from .pager import select_session, session_lines
 
 # ANSI color helpers
 _CYAN = "\033[36m"
@@ -19,8 +21,8 @@ _GREEN = "\033[32m"
 _YELLOW = "\033[33m"
 _RED = "\033[31m"
 _DIM = "\033[90m"
-_BOLD = "\033[1m"
 _RESET = "\033[0m"
+_LIST_COLORS = {"header": _CYAN, "title": "\033[1m", "detail": _DIM}
 
 
 def _use_color(stream) -> bool:
@@ -31,14 +33,12 @@ def _style(text: str, code: str, *, color: bool) -> str:
     return f"{code}{text}{_RESET}" if color else text
 
 
-def default_output_path(detailed: bool, human_read: bool = False) -> Path:
+def default_output_path(session: ConversationSession) -> Path:
     """Resolve default Markdown export path (~/Desktop if present, else cwd)."""
-    parts = ["Antigravity_Chat_Export"]
-    if detailed:
-        parts.append("Detailed")
-    if human_read:
-        parts.append("HumanRead")
-    filename = "_".join(parts) + ".md"
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", session.title).strip()
+    # Leave room for the date prefix and extension within a 255-byte filename.
+    title = title.encode("utf-8")[:240].decode("utf-8", errors="ignore").rstrip(" .")
+    filename = f"{session.last_modified.date().isoformat()}-{title or '未命名对话'}.md"
     desktop = Path.home() / "Desktop"
     if desktop.is_dir():
         return desktop / filename
@@ -96,7 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit",
         type=int,
         default=30,
-        help="列表中最多显示的最近会话数（默认 30，设为 0 表示全部）",
+        help="--list 和 --session 编号的范围（默认 30，设为 0 表示全部）",
     )
     parser.add_argument(
         "--data-dir",
@@ -131,53 +131,15 @@ def print_session_list(
     print(_style("可导出的最近会话：", _CYAN, color=color), file=out)
 
     for idx, session in enumerate(sessions, start=1):
-        ts = session.last_modified.strftime("%Y-%m-%d %H:%M")
-        short_id = session.conversation_id[:8]
-
-        print("", file=out)
-        print(
-            _style(
-                f"[{idx}] {ts}  [{session.workspace_name}]",
-                _CYAN,
-                color=color,
-            ),
-            file=out,
-        )
-        print(
-            _style(f"    {session.title}", _BOLD, color=color),
-            file=out,
-        )
-        if session.workspace_path:
-            print(
-                _style(f"    工作区：{session.workspace_path}", _DIM, color=color),
-                file=out,
-            )
-        if (
-            session.first_user_message
-            and session.first_user_message != session.title
-        ):
-            print(
-                _style(
-                    f"    首句：{session.first_user_message}",
-                    _DIM,
-                    color=color,
-                ),
-                file=out,
-            )
-        print(
-            _style(
-                f"    来源：{session.source}，ID：{short_id}...",
-                _DIM,
-                color=color,
-            ),
-            file=out,
-        )
+        for style, line in session_lines(idx, session):
+            code = _LIST_COLORS.get(style)
+            print(_style(line, code, color=color) if code else line, file=out)
 
 
 def resolve_session_selector(
     selector: str,
-    shown_sessions: list[ConversationSession],
-    all_sessions: list[ConversationSession],
+    shown_sessions: list[SessionLog],
+    all_sessions: list[SessionLog],
 ) -> ConversationSession:
     raw = selector.strip()
     if not raw:
@@ -186,7 +148,7 @@ def resolve_session_selector(
     if raw.isdigit():
         idx = int(raw)
         if 1 <= idx <= len(shown_sessions):
-            return shown_sessions[idx - 1]
+            return shown_sessions[idx - 1].session
         raise ValueError(f"编号超出范围（有效范围：1-{len(shown_sessions)}）。")
 
     matches = [
@@ -195,7 +157,7 @@ def resolve_session_selector(
         if s.conversation_id.lower().startswith(raw.lower())
     ]
     if len(matches) == 1:
-        return matches[0]
+        return matches[0].session
     if len(matches) > 1:
         raise ValueError(
             f"ID 前缀 '{raw}' 匹配到 {len(matches)} 个会话，请提供更长的前缀。"
@@ -203,18 +165,27 @@ def resolve_session_selector(
     raise ValueError(f"未找到编号或 ID 匹配 '{raw}' 的会话。")
 
 
-def prompt_export_mode() -> bool:
+def read_answer(prompt: str, *, stream) -> str:
+    if stream is sys.stdout:
+        return input(prompt)
+    print(prompt, end="", flush=True, file=stream)
+    return input()
+
+
+def prompt_export_mode(*, stream) -> bool:
     """Prompt user for detailed vs concise mode interactively."""
-    answer = input(
-        "是否导出详尽模式（包含 Thinking 推理和工具调用记录）？[y/N] "
+    answer = read_answer(
+        "是否导出详尽模式（包含 Thinking 推理和工具调用记录）？[y/N] ",
+        stream=stream,
     ).strip().lower()
     return answer in ("y", "yes")
 
 
-def prompt_human_read_mode() -> bool:
+def prompt_human_read_mode(*, stream) -> bool:
     """Prompt user for human-read Markdown format interactively."""
-    answer = input(
-        "是否输出为人类可读、Markdown 渲染友好的风格（使用 ❯ / ● 标记，适配 Obsidian 等软件）？[y/N] "
+    answer = read_answer(
+        "是否输出为人类可读、Markdown 渲染友好的风格（使用 ❯ / ● 标记，适配 Obsidian 等软件）？[y/N] ",
+        stream=stream,
     ).strip().lower()
     return answer in ("y", "yes")
 
@@ -233,53 +204,58 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.data_dir
             else get_default_data_roots()
         )
-        sessions = discover_sessions(data_roots=data_roots)
+        logs = find_session_logs(data_roots=data_roots)
 
-        if not sessions:
+        if not logs:
             raise FileNotFoundError(
                 "未找到会话日志。已检查 ~/.gemini/antigravity、antigravity-ide、antigravity-cli 下的 brain 目录。"
             )
 
-        shown_sessions = (
-            sessions if args.limit <= 0 else sessions[: args.limit]
-        )
+        limited_logs = logs if args.limit <= 0 else logs[: args.limit]
 
         if args.list:
-            print_session_list(shown_sessions, stream=sys.stdout)
+            print_session_list([log.session for log in limited_logs], stream=sys.stdout)
             return 0
 
         interactive = args.session is None
+        use_pager = interactive and sys.stdin.isatty() and status_stream.isatty()
+        if use_pager:
+            selected = select_session(
+                logs,
+                lambda selector: resolve_session_selector(selector, logs, logs),
+                stream=status_stream,
+            )
+            if selected is None:
+                print(_style("已取消。", _YELLOW, color=color), file=status_stream)
+                return 0
 
         if args.detailed:
             detailed = True
         elif args.concise or not interactive:
             detailed = False
         else:
-            detailed = prompt_export_mode()
+            detailed = prompt_export_mode(stream=status_stream)
 
         if args.human_read:
             human_read = True
         elif not interactive:
             human_read = False
         else:
-            human_read = prompt_human_read_mode()
+            human_read = prompt_human_read_mode(stream=status_stream)
 
-        if interactive:
-            print_session_list(shown_sessions, stream=status_stream)
+        if interactive and not use_pager:
+            print_session_list([log.session for log in logs], stream=status_stream)
             print("", file=status_stream)
-            selection = input(
-                "请输入要导出的会话编号或 ID 前缀（输入 q 取消）："
+            selection = read_answer(
+                "请输入要导出的会话编号或 ID 前缀（输入 q 取消）：",
+                stream=status_stream,
             ).strip()
             if selection.lower() == "q":
                 print(_style("已取消。", _YELLOW, color=color), file=status_stream)
                 return 0
-            selected = resolve_session_selector(
-                selection, shown_sessions, sessions
-            )
-        else:
-            selected = resolve_session_selector(
-                args.session, shown_sessions, sessions
-            )
+            selected = resolve_session_selector(selection, logs, logs)
+        elif not interactive:
+            selected = resolve_session_selector(args.session, limited_logs, logs)
 
         print("", file=status_stream)
         print(
@@ -305,9 +281,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_path = (
                 Path(args.output).expanduser()
                 if args.output
-                else default_output_path(
-                    detailed=detailed, human_read=human_read
-                )
+                else default_output_path(selected)
             )
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text(markdown, encoding="utf-8")

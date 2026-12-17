@@ -6,7 +6,9 @@ import json
 import os
 import re
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -75,8 +77,8 @@ def clean_user_text(text: str) -> str:
     return cleaned.strip()
 
 
-def get_plain_text(text: str | None, max_length: int = 90) -> str:
-    """Normalize text into a single-line preview truncated to max_length."""
+def get_plain_text(text: str | None, max_length: int | None = 90) -> str:
+    """Normalize text into a single line, with optional truncation."""
     if not text or not text.strip():
         return ""
 
@@ -84,7 +86,7 @@ def get_plain_text(text: str | None, max_length: int = 90) -> str:
     cleaned = re.sub(r"\r\n|\r|\n", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
 
-    if len(cleaned) > max_length:
+    if max_length is not None and len(cleaned) > max_length:
         return cleaned[:max_length] + "..."
     return cleaned
 
@@ -232,13 +234,40 @@ def _extract_workspace_name(workspace_path: str) -> str:
     return name or "未关联工作区"
 
 
-def discover_sessions(
+@dataclass
+class SessionLog:
+    conversation_id: str
+    transcript_path: Path
+    last_modified: datetime
+    source: str
+    summary: ConversationSummary | None
+
+    @cached_property
+    def session(self) -> ConversationSession:
+        first_user_message = get_first_user_message(self.transcript_path)
+        title = self.summary.title.strip() if self.summary else ""
+        preview = self.summary.preview.strip() if self.summary else ""
+        workspace_path = self.summary.workspace_path if self.summary else ""
+        return ConversationSession(
+            conversation_id=self.conversation_id,
+            transcript_path=self.transcript_path,
+            title=get_plain_text(title or preview or first_user_message, max_length=None)
+            or "未命名对话",
+            first_user_message=first_user_message,
+            workspace_name=_extract_workspace_name(workspace_path),
+            workspace_path=workspace_path,
+            last_modified=self.last_modified,
+            source=self.source,
+        )
+
+
+def find_session_logs(
     data_roots: list[Path] | None = None,
     prefer_full_transcript: bool = True,
-) -> list[ConversationSession]:
-    """Scan local Antigravity data directories and return sessions sorted newest-first."""
+) -> list[SessionLog]:
+    """Index transcript paths and metadata without reading transcript contents."""
     roots = data_roots if data_roots is not None else get_default_data_roots()
-    sessions: list[ConversationSession] = []
+    logs: list[SessionLog] = []
 
     for data_root in roots:
         if not data_root.is_dir():
@@ -270,38 +299,28 @@ def discover_sessions(
                 continue
 
             conv_id = session_dir.name
-            summary = summary_index.get(conv_id)
-
-            title = summary.title if summary else ""
-            preview = summary.preview if summary else ""
-            workspace_path = summary.workspace_path if summary else ""
-
-            first_user_message = get_first_user_message(transcript)
-
-            if not title.strip():
-                title = preview
-            if not title.strip():
-                title = first_user_message
-            if not title.strip():
-                title = "未命名对话"
-
             try:
                 mtime = datetime.fromtimestamp(transcript.stat().st_mtime)
             except OSError:
                 mtime = datetime.min
 
-            sessions.append(
-                ConversationSession(
+            logs.append(
+                SessionLog(
                     conversation_id=conv_id,
                     transcript_path=transcript,
-                    title=get_plain_text(title, max_length=90),
-                    first_user_message=first_user_message,
-                    workspace_name=_extract_workspace_name(workspace_path),
-                    workspace_path=workspace_path,
                     last_modified=mtime,
                     source=data_root.name,
+                    summary=summary_index.get(conv_id),
                 )
             )
 
-    sessions.sort(key=lambda s: s.last_modified, reverse=True)
-    return sessions
+    logs.sort(key=lambda log: log.last_modified, reverse=True)
+    return logs
+
+
+def discover_sessions(
+    data_roots: list[Path] | None = None,
+    prefer_full_transcript: bool = True,
+) -> list[ConversationSession]:
+    """Discover and read session details, sorted newest-first."""
+    return [log.session for log in find_session_logs(data_roots, prefer_full_transcript)]

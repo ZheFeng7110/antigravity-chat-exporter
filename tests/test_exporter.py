@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from antigravity_chat_exporter.cli import default_output_path, main
+from antigravity_chat_exporter.cli import main
 from antigravity_chat_exporter.discovery import (
     clean_user_text,
     discover_sessions,
@@ -341,7 +342,7 @@ def test_export_human_read_block_markdown_start(tmp_path: Path) -> None:
 
 
 def test_cli_human_read_and_default_output_path(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data_root = _create_mock_data_root(tmp_path)
 
@@ -363,18 +364,22 @@ def test_cli_human_read_and_default_output_path(
     assert "● 已完成检查，包含代码块：" in captured.out
     assert "## 第 1 轮对话" not in captured.out
 
-    assert default_output_path(False).name == "Antigravity_Chat_Export.md"
-    assert (
-        default_output_path(True).name == "Antigravity_Chat_Export_Detailed.md"
+    transcript = next(data_root.rglob("transcript_full.jsonl"))
+    timestamp = datetime(2025, 1, 2, 12).timestamp()
+    os.utime(transcript, (timestamp, timestamp))
+    with sqlite3.connect(data_root / "conversation_summaries.db") as conn:
+        conn.execute("UPDATE conversation_summaries SET title = ?", ("Linux / 迁移?",))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+
+    rc = main(
+        ["--data-dir", str(data_root), "-s", "1", "--human-read", "--no-clipboard"]
     )
-    assert (
-        default_output_path(False, human_read=True).name
-        == "Antigravity_Chat_Export_HumanRead.md"
-    )
-    assert (
-        default_output_path(True, human_read=True).name
-        == "Antigravity_Chat_Export_Detailed_HumanRead.md"
-    )
+    assert rc == 0
+    assert (desktop / "2025-01-02-Linux _ 迁移_.md").read_text(
+        encoding="utf-8"
+    ) == captured.out.replace("Linux Migration Discussion", "Linux / 迁移?")
 
 
 def test_cli_interactive_prompts_human_read(

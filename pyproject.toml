@@ -9,7 +9,9 @@ description = "Export local Google Antigravity chat transcripts to Markdown on L
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "prompt-toolkit>=3.0.48,<4",
+]
 
 [project.scripts]
 antigravity-chat-exporter = "antigravity_chat_exporter.cli:main"
