@@ -28,8 +28,21 @@ _RE_BACKTICK_RUNS = re.compile(r"`+")
 _RE_MD_BLOCK_START = re.compile(
     r"^(?:#{1,6}\s|```|~~~|>\s?|[-*+]\s|\d+\.\s|\||(?:---+|\*\*\*+|___+)\s*$)"
 )
+_RE_FILE_LINK = re.compile(
+    r"(?<!!)\[((?:\\[\[\]]|[^\[\]\n]|\[[^\[\]\n]*\])+)\]"
+    r"\(\s*(?:<file://[^>\n]+>|file://(?:[^\s()\n]|\([^\s()\n]*\))+)"
+    r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)",
+    re.IGNORECASE,
+)
 
 THINKING_KEYS = ("thinking", "reasoning", "analysis", "thought")
+
+
+def strip_file_links(text: str) -> str:
+    """Replace Markdown file:// links with their plain link text."""
+    if not text or "file://" not in text.lower():
+        return text
+    return _RE_FILE_LINK.sub(r"\1", text)
 
 
 def wrap_in_code_block(text: str, language: str = "") -> str:
@@ -175,6 +188,9 @@ def _render_human_read_markdown(
     turns: list[Turn],
     opts: ExportOptions,
 ) -> str:
+    def process_text(text: str) -> str:
+        return strip_file_links(text) if opts.strip_file_links else text
+
     lines: list[str] = [f"# {session.title}", ""]
 
     if session.workspace_path:
@@ -182,7 +198,7 @@ def _render_human_read_markdown(
         lines.append("")
 
     for turn in turns:
-        user_block = _format_human_read_message("❯", turn.user_text)
+        user_block = _format_human_read_message("❯", process_text(turn.user_text))
         if user_block:
             lines.append(user_block)
             lines.append("")
@@ -190,7 +206,7 @@ def _render_human_read_markdown(
         if opts.detailed:
             for event in turn.events:
                 if event.kind == "thinking":
-                    body = wrap_in_code_block(event.content)
+                    body = wrap_in_code_block(process_text(event.content))
                     if body:
                         lines.extend(
                             [
@@ -232,7 +248,9 @@ def _render_human_read_markdown(
                             ]
                         )
                 elif event.kind == "model_response":
-                    model_block = _format_human_read_message("●", event.content)
+                    model_block = _format_human_read_message(
+                        "●", process_text(event.content)
+                    )
                     if model_block:
                         lines.append(model_block)
                         lines.append("")
@@ -243,7 +261,7 @@ def _render_human_read_markdown(
                 else turn.model_responses
             )
             for response in responses:
-                model_block = _format_human_read_message("●", response)
+                model_block = _format_human_read_message("●", process_text(response))
                 if model_block:
                     lines.append(model_block)
                     lines.append("")
@@ -261,6 +279,9 @@ def render_markdown(
     if opts.human_read:
         return _render_human_read_markdown(session, turns, opts)
 
+    def process_text(text: str) -> str:
+        return strip_file_links(text) if opts.strip_file_links else text
+
     lines: list[str] = [f"# {session.title}", ""]
 
     if session.workspace_path:
@@ -272,7 +293,7 @@ def render_markdown(
         lines.append("")
         lines.append("### 用户")
         lines.append("")
-        lines.append(wrap_in_code_block(turn.user_text))
+        lines.append(wrap_in_code_block(process_text(turn.user_text)))
         lines.append("")
 
         if opts.detailed:
@@ -280,7 +301,7 @@ def render_markdown(
                 if event.kind == "thinking":
                     lines.append("#### 模型详细过程 (Thinking)")
                     lines.append("")
-                    lines.append(wrap_in_code_block(event.content))
+                    lines.append(wrap_in_code_block(process_text(event.content)))
                     lines.append("")
                 elif event.kind == "tool_calls":
                     lines.append("#### 工具调用记录")
@@ -295,13 +316,15 @@ def render_markdown(
                 elif event.kind == "model_response":
                     lines.append("### Antigravity")
                     lines.append("")
-                    lines.append(wrap_in_code_block(event.content))
+                    lines.append(wrap_in_code_block(process_text(event.content)))
                     lines.append("")
         elif turn.model_responses:
             if opts.only_final_response:
-                model_text = turn.model_responses[-1]
+                model_text = process_text(turn.model_responses[-1])
             else:
-                model_text = "\n\n---\n\n".join(turn.model_responses)
+                model_text = "\n\n---\n\n".join(
+                    process_text(r) for r in turn.model_responses
+                )
 
             lines.append("### Antigravity")
             lines.append("")

@@ -21,6 +21,7 @@ from antigravity_chat_exporter.discovery import (
 from antigravity_chat_exporter.exporter import (
     export_session,
     parse_transcript,
+    strip_file_links,
     wrap_in_code_block,
 )
 from antigravity_chat_exporter.models import ConversationSession, ExportOptions
@@ -389,7 +390,7 @@ def test_cli_interactive_prompts_human_read(
     out_file = tmp_path / "interactive_hr.md"
 
     prompts: list[str] = []
-    answers = iter(["n", "y", "1"])
+    answers = iter(["n", "y", "", "1"])
 
     def fake_input(prompt: str = "") -> str:
         prompts.append(prompt)
@@ -407,15 +408,17 @@ def test_cli_interactive_prompts_human_read(
         ]
     )
     assert rc == 0
-    assert len(prompts) == 3
+    assert len(prompts) == 4
     assert "详尽模式" in prompts[0]
     assert "人类可读" in prompts[1]
+    assert "file://" in prompts[2]
+    assert "会话编号" in prompts[3]
     content = out_file.read_text(encoding="utf-8")
     assert "❯ 请帮我检查 Linux 兼容性" in content
     assert "● 已完成检查，包含代码块：" in content
     assert "## 第 1 轮对话" not in content
 
-    # Passing --human-read skips the human-read prompt in interactive mode
+    # Passing --human-read and --strip-file-links skips those prompts in interactive mode
     out_file_2 = tmp_path / "interactive_hr_flag.md"
     prompts_2: list[str] = []
     answers_2 = iter(["n", "1"])
@@ -431,6 +434,7 @@ def test_cli_interactive_prompts_human_read(
             "--data-dir",
             str(data_root),
             "--human-read",
+            "--strip-file-links",
             "--output",
             str(out_file_2),
             "--no-clipboard",
@@ -441,3 +445,163 @@ def test_cli_interactive_prompts_human_read(
     assert "详尽模式" in prompts_2[0]
     assert "会话编号" in prompts_2[1]
     assert "❯ 请帮我检查 Linux 兼容性" in out_file_2.read_text(encoding="utf-8")
+
+
+def test_strip_file_links_variants() -> None:
+    assert (
+        strip_file_links("请查看 [notes.md](file:///home/user/notes.md#L10-L20)。")
+        == "请查看 notes.md。"
+    )
+    assert (
+        strip_file_links("修改了 [`exporter.py`](file:///home/user/exporter.py)。")
+        == "修改了 `exporter.py`。"
+    )
+    assert (
+        strip_file_links("[foo(1).py](file:///tmp/foo(1).py) 和 [bar.md](<file:///tmp/my dir/bar.md>)")
+        == "foo(1).py 和 bar.md"
+    )
+    assert (
+        strip_file_links('[notes.md](FILE:///C:/Users/Alice/notes.md "title")')
+        == "notes.md"
+    )
+    assert (
+        strip_file_links("嵌套 [arr[0]](file:///tmp/a.py) 与 [plain] 后 [b.py](file:///tmp/b.py)")
+        == "嵌套 arr[0] 与 [plain] 后 b.py"
+    )
+    # Preserve non-file links and image syntax
+    assert (
+        strip_file_links(
+            "参考 [Docs](https://example.com) 和 [local.py](file:///tmp/local.py) 以及 [章节](#intro)"
+        )
+        == "参考 [Docs](https://example.com) 和 local.py 以及 [章节](#intro)"
+    )
+    assert (
+        strip_file_links("![preview](file:///tmp/preview.png)")
+        == "![preview](file:///tmp/preview.png)"
+    )
+
+
+def test_export_and_cli_strip_file_links(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root = _create_mock_data_root(tmp_path)
+    transcript = next(data_root.rglob("transcript_full.jsonl"))
+    entries = [
+        {
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "content": "请检查 [cli.py](file:///repo/cli.py)",
+        },
+        {
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "thinking": "Inspecting [exporter.py](file:///repo/exporter.py#L1-L10)",
+            "content": (
+                "已更新 [exporter.py](file:///repo/exporter.py#L10-L20)，"
+                "参考 [GitHub](https://github.com)。"
+            ),
+        },
+    ]
+    transcript.write_text(
+        "\n".join(json.dumps(e, ensure_ascii=False) for e in entries) + "\n",
+        encoding="utf-8",
+    )
+
+    session = discover_sessions(data_roots=[data_root])[0]
+
+    # Default strips file:// links (both normal and human-read, detailed)
+    md_default, _ = export_session(session, ExportOptions(detailed=True))
+    assert "请检查 cli.py" in md_default
+    assert "Inspecting exporter.py" in md_default
+    assert "已更新 exporter.py，参考 [GitHub](https://github.com)。" in md_default
+    assert "file://" not in md_default
+
+    md_hr_default, _ = export_session(session, ExportOptions(human_read=True))
+    assert "❯ 请检查 cli.py" in md_hr_default
+    assert "● 已更新 exporter.py，参考 [GitHub](https://github.com)。" in md_hr_default
+    assert "file://" not in md_hr_default
+
+    # Disabling keeps file:// links
+    md_kept, _ = export_session(
+        session, ExportOptions(human_read=True, strip_file_links=False)
+    )
+    assert "❯ 请检查 [cli.py](file:///repo/cli.py)" in md_kept
+    assert "● 已更新 [exporter.py](file:///repo/exporter.py#L10-L20)" in md_kept
+
+    # CLI default (non-interactive) strips file:// links
+    rc = main(["--data-dir", str(data_root), "-s", "1", "-o", "-", "--no-clipboard"])
+    assert rc == 0
+    out_default = capsys.readouterr().out
+    assert "已更新 exporter.py" in out_default
+    assert "file://" not in out_default
+
+    # CLI --no-strip-file-links keeps file:// links
+    rc = main(
+        [
+            "--data-dir",
+            str(data_root),
+            "-s",
+            "1",
+            "--no-strip-file-links",
+            "-o",
+            "-",
+            "--no-clipboard",
+        ]
+    )
+    assert rc == 0
+    out_kept = capsys.readouterr().out
+    assert "[exporter.py](file:///repo/exporter.py#L10-L20)" in out_kept
+
+    # Interactive mode: answer 'n' to keep file:// links
+    out_interactive = tmp_path / "keep_links.md"
+    prompts: list[str] = []
+    answers = iter(["n", "y", "n", "1"])
+
+    def fake_input(prompt: str = "") -> str:
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", fake_input)
+
+    rc = main(
+        [
+            "--data-dir",
+            str(data_root),
+            "--output",
+            str(out_interactive),
+            "--no-clipboard",
+        ]
+    )
+    assert rc == 0
+    assert any("file://" in p for p in prompts)
+    text_interactive = out_interactive.read_text(encoding="utf-8")
+    assert "[exporter.py](file:///repo/exporter.py#L10-L20)" in text_interactive
+
+    # Interactive mode: --no-strip-file-links skips the file:// prompt
+    out_interactive_flag = tmp_path / "keep_links_flag.md"
+    prompts_flag: list[str] = []
+    answers_flag = iter(["n", "n", "1"])
+
+    def fake_input_flag(prompt: str = "") -> str:
+        prompts_flag.append(prompt)
+        return next(answers_flag)
+
+    monkeypatch.setattr("builtins.input", fake_input_flag)
+
+    rc = main(
+        [
+            "--data-dir",
+            str(data_root),
+            "--no-strip-file-links",
+            "--output",
+            str(out_interactive_flag),
+            "--no-clipboard",
+        ]
+    )
+    assert rc == 0
+    assert not any("file://" in p for p in prompts_flag)
+    assert "[exporter.py](file:///repo/exporter.py#L10-L20)" in out_interactive_flag.read_text(
+        encoding="utf-8"
+    )

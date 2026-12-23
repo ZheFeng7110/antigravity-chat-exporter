@@ -63,6 +63,9 @@ uv run agy-export -s e890eede --detailed -o ./export.md
 # 人类可读格式导出（❯ / ● 标记，直接输出原生 Markdown，便于 Obsidian 渲染）
 uv run agy-export -s 1 --human-read -o ./chat.md
 
+# 保留 Markdown 中的 file:// 本地文件链接（默认会去掉链接仅保留文本）
+uv run agy-export -s 1 --no-strip-file-links -o ./chat.md
+
 # 直接输出到标准输出（方便管道处理）
 uv run agy-export -s 1 -o - --no-clipboard
 
@@ -80,6 +83,7 @@ uv run agy-export --data-dir ~/.gemini/antigravity-cli --list
 | `-c, --concise` | 简洁模式：跳过交互模式询问，仅导出用户与模型对话 |
 | `--all-responses` | 简洁模式下保留每轮所有模型回复（默认仅保留最后一条） |
 | `--human-read` | 人类可读格式：使用 `❯` / `●` 标记对话并直接输出原生 Markdown（便于 Obsidian 等软件渲染） |
+| `--strip-file-links` / `--no-strip-file-links` | 去掉 Markdown 中 `file://` 前缀的链接并保留纯文本（默认开启，使用 `--no-strip-file-links` 可关闭） |
 | `-o, --output PATH` | 指定输出路径；传入 `-` 输出到 stdout |
 | `-n, --limit N` | `--list` 和 `--session` 编号的范围（默认 `30`，`0` 表示全部） |
 | `--data-dir PATH` | 指定 Antigravity 数据目录（可重复传入） |

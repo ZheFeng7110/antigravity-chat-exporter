@@ -86,6 +86,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="人类可读格式：使用 '❯' / '●' 标记对话并直接输出原生 Markdown（便于 Obsidian 等软件渲染）",
     )
     parser.add_argument(
+        "--strip-file-links",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="去掉 Markdown 中 file:// 前缀的链接并保留文本（默认开启，使用 --no-strip-file-links 可关闭）",
+    )
+    parser.add_argument(
         "-o",
         "--output",
         metavar="PATH",
@@ -190,6 +196,15 @@ def prompt_human_read_mode(*, stream) -> bool:
     return answer in ("y", "yes")
 
 
+def prompt_strip_file_links(*, stream) -> bool:
+    """Prompt user whether to strip file:// Markdown links interactively."""
+    answer = read_answer(
+        "是否去掉 Markdown 中的 file:// 本地文件链接（仅保留链接文本）？[Y/n] ",
+        stream=stream,
+    ).strip().lower()
+    return answer not in ("n", "no")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -243,6 +258,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             human_read = prompt_human_read_mode(stream=status_stream)
 
+        if args.strip_file_links is not None:
+            strip_file_links = args.strip_file_links
+        elif not interactive:
+            strip_file_links = True
+        else:
+            strip_file_links = prompt_strip_file_links(stream=status_stream)
+
         if interactive and not use_pager:
             print_session_list([log.session for log in logs], stream=status_stream)
             print("", file=status_stream)
@@ -271,6 +293,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             detailed=detailed,
             only_final_response=not args.all_responses,
             human_read=human_read,
+            strip_file_links=strip_file_links,
         )
         markdown, turn_count = export_session(selected, options=options)
 
